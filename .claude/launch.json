@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "streamlit-app",
+      "runtimeExecutable": "C:\\qa-offline\\venv\\Scripts\\streamlit.exe",
+      "runtimeArgs": ["run", "scripts/app.py", "--server.port", "8501", "--server.address", "127.0.0.1", "--server.headless", "true", "--server.runOnSave", "false"],
+      "port": 8501
+    }
+  ]
+}

@@ -21,3 +21,10 @@ ENV/
 # OS
 .DS_Store
 Thumbs.db
+
+# Evidence artifacts (deleted)
+evidence_*.log
+data/evidence_*.log
+
+# Streamlit onboarding email
+.streamlit/
