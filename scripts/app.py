@@ -27,6 +27,7 @@ LLM_MODEL = "qwen3:4b-q4_K_M"
 EMBED_MODEL = "bge-m3:567m"
 
 def get_db_connection():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     return duckdb.connect(DB_PATH)
 
 def init_db_tables():
