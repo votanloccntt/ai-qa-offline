@@ -35,7 +35,7 @@ def get_embedding(text):
     except requests.RequestException as e:
         raise RuntimeError(f"Ollama embedding failed: {e}") from e
 
-def index_docs():
+def index_docs(progress_callback=None):
     conn = get_db_connection(DB_PATH)
     init_sop_table(conn)
 
@@ -45,28 +45,33 @@ def index_docs():
     # Xóa cũ để re-index cho sạch
     conn.execute("DELETE FROM sop_chunks")
 
-    for filename in os.listdir(docs_dir):
-        if filename.endswith(".md"):
-            path = os.path.join(docs_dir, filename)
-            with open(path, "r", encoding="utf-8") as f:
-                content = f.read()
+    files = [f for f in os.listdir(docs_dir) if f.endswith(".md")]
+    total_files = len(files)
 
-            # Chunking đơn giản theo tiêu đề (Markdown)
-            sections = content.split("\n#")
-            for sec in sections:
-                if not sec.strip(): continue
+    for i, filename in enumerate(files):
+        path = os.path.join(docs_dir, filename)
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
 
-                title = sec.split("\n")[0].strip("# ")
-                body = sec.strip()
+        # Chunking đơn giản theo tiêu đề (Markdown)
+        sections = content.split("\n#")
+        for sec in sections:
+            if not sec.strip(): continue
 
-                print(f"Indexing {filename} -> {title}...")
-                vector = get_embedding(body)
+            title = sec.split("\n")[0].strip("# ")
+            body = sec.strip()
 
-                conn.execute(
-                    "INSERT INTO sop_chunks VALUES (?, ?, ?, ?, ?)",
-                    (chunk_id, filename, title, body, vector)
-                )
-                chunk_id += 1
+            print(f"Indexing {filename} -> {title}...")
+            vector = get_embedding(body)
+
+            conn.execute(
+                "INSERT INTO sop_chunks VALUES (?, ?, ?, ?, ?)",
+                (chunk_id, filename, title, body, vector)
+            )
+            chunk_id += 1
+
+        if progress_callback:
+            progress_callback(i + 1, total_files, f"Đang xử lý SOP: {filename}")
 
     count = conn.execute("SELECT COUNT(*) FROM sop_chunks").fetchone()[0]
     conn.commit()

@@ -95,12 +95,31 @@ with tab1:
                 saved_count += 1
             st.success(f"Đã lưu {saved_count} file vào `data/raw_reports/`")
 
-            with st.spinner("Đang chạy parse_docs.py & ingest_ollama.py..."):
-                import parse_docs
-                import ingest_ollama
-                parse_docs.parse_documents()
-                ingest_ollama.process_and_ingest()
-            st.success("🎉 Xử lý trích xuất & Nạp vào DuckDB thành công!")
+            # Progress tracking for processing
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+            status_bar = st.empty()
+
+            def update_progress(current, total, message):
+                progress_bar.progress(min(current / max(total, 1), 1.0))
+                status_text.text(message)
+
+            os.makedirs(RAW_REPORTS_DIR, exist_ok=True)
+            status_text.text("📂 Đang lưu file biên bản...")
+
+            import parse_docs
+            parse_docs.parse_documents(progress_callback=update_progress)
+
+            # Recreate progress for ingest step
+            progress_bar.progress(0.5)
+            status_text.text("🤖 Đang gọi ingest_ollama.py để chuẩn hóa JSON và nạp vào DuckDB...")
+            import ingest_ollama
+            ingest_ollama.process_and_ingest(progress_callback=update_progress)
+
+            progress_bar.progress(1.0)
+            status_text.text("🎉 Xử lý trích xuất & Nạp vào DuckDB thành công!")
+            status_bar.empty()
+            st.success("🎉 Hoàn tất toàn bộ quy trình xử lý biên bản lỗi!")
 
     with col2:
         st.subheader("Tài liệu SOP / 8D")
@@ -121,10 +140,23 @@ with tab1:
                 saved_count += 1
             st.success(f"Đã lưu {saved_count} file vào `data/sop_docs/`")
 
-            with st.spinner("Đang chạy rag_sop.py --index..."):
-                import rag_sop
-                rag_sop.index_docs()
-            st.success("🎉 Đánh chỉ mục Vector Embedding thành công!")
+            # Progress tracking for SOP processing
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+
+            def update_progress_sop(current, total, message):
+                progress_bar.progress(min(current / max(total, 1), 1.0))
+                status_text.text(message)
+
+            os.makedirs(SOP_DOCS_DIR, exist_ok=True)
+            status_text.text("🔍 Đang xử lý tài liệu SOP...")
+
+            import rag_sop
+            rag_sop.index_docs(progress_callback=update_progress_sop)
+
+            progress_bar.progress(1.0)
+            status_text.text("🎉 Đánh chỉ mục Vector Embedding thành công!")
+            st.success("🎉 Hoàn tất đánh chỉ mục SOP!")
 
     st.markdown("---")
     st.subheader("Xem kết quả Markdown & Extracted JSON gần nhất")
@@ -168,7 +200,7 @@ with tab2:
         df_review = df_all[df_all["can_kiem_tra"] == True]
         if not df_review.empty:
             st.error(f"Phát hiện {len(df_review)} bản ghi cần rà soát đặc biệt:")
-            st.dataframe(df_review, use_container_width=True)
+            st.dataframe(df_review, width='stretch')
         else:
             st.success("Tất cả bản ghi hợp lệ! Không có bản ghi nào cần rà soát đặc biệt.")
 
@@ -197,7 +229,7 @@ with tab2:
                 title="Biểu đồ Pareto Phân Tích Nguyên Nhân Lỗi"
             )
 
-            # Thêm đường lũy kế %
+            # Thêm đường lũy kê %
             fig.add_trace(
                 gg.Scatter(
                     x=pareto_df["ten_loi"],
@@ -219,13 +251,13 @@ with tab2:
                 legend=dict(x=0.8, y=1.1)
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width='stretch')
 
         st.markdown("---")
 
         # 3. Thống kê & Xuất Excel
         st.subheader("📋 Toàn bộ dữ liệu trong DuckDB & Xuất Excel")
-        st.dataframe(df_all, use_container_width=True)
+        st.dataframe(df_all, width='stretch')
 
         # Tạo file Excel để tải về
         excel_path = os.path.join(BASE_DIR, "data", "qa_defects_export.xlsx")
@@ -301,7 +333,7 @@ Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt. Trích 
             with st.spinner("Đang truy vấn thống kê dữ liệu SQL..."):
                 try:
                     conn = get_db_connection()
-                    prompt_sql = f"""Bạn là chuyên gia DuckDB SQL. Bảng `defect_records` có các cột: ngay, ca, chuyen, ma_lo, ma_loi, ten_loi, so_luong_loi, tong_kiem_tra, nghi_ngo_nguyen_nhan, nguon_ghi_chu, can_kiem_tra.
+                    prompt_sql = f"""Bạn là chuyên gia DuckDB SQL. Bảng `defect_records` có các cột: ngay, ca, chuyen, ma_lo, ma_loi, ten_loi, so_luong_loi, tong_kiem_tra, nghi_ngo_nguyên_nhan, nguon_ghi_chu, can_kiem_tra.
 Hãy chuyển câu hỏi sau thành 1 câu SQL DuckDB hợp lệ (CHỈ TRẢ VỀ SQL, KHÔNG CÓ GIẢI THÍCH):
 Câu hỏi: {user_query}"""
 
@@ -319,7 +351,7 @@ Câu hỏi: {user_query}"""
 
                     st.info(f"**SQL Generated:** `{generated_sql}`")
                     df_res = conn.execute(generated_sql).df()
-                    st.dataframe(df_res, use_container_width=True)
+                    st.dataframe(df_res, width='stretch')
                     conn.close()
                 except Exception as e:
                     st.error(f"Không thể thực thi truy vấn SQL: {e}")

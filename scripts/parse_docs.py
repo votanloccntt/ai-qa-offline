@@ -1,5 +1,10 @@
 import os
 import sys
+# Bắt buộc đặt biến môi trường TRƯỚC KHI import DocumentConverter
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+os.environ.pop("DOCLING_ARTIFACTS_PATH", None)
+os.environ.pop("DOCLING_MODEL_PATH", None)
+
 from docling.document_converter import DocumentConverter
 
 # Thiết lập encoding cho stdout để in tiếng Việt
@@ -7,35 +12,40 @@ if sys.stdout.encoding != 'utf-8':
     import io
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-def parse_documents():
-    # artifacts_path đã được set trong biến môi trường DOCLING_ARTIFACTS_PATH
-
-    converter = DocumentConverter()
-
-    # Danh sách thư mục cần quét
-    input_dirs = ["C:/qa-offline/data/raw_reports", "C:/qa-offline/data/sop_docs"]
-    output_dir = "C:/qa-offline/data/markdown_out"
-
-    os.makedirs(output_dir, exist_ok=True)
-
+def get_files_to_process(input_dirs):
+    files = []
     for s_dir in input_dirs:
         if not os.path.exists(s_dir):
             continue
         for filename in os.listdir(s_dir):
-            if filename.endswith((".pdf", ".docx", ".xlsx", ".csv")):
-                input_path = os.path.join(s_dir, filename)
-                print(f"Đang xử lý: {filename}...")
+            if filename.endswith((".pdf", ".docx", ".xlsx", ".csv", ".jpg", ".jpeg", ".png", ".tif", ".tiff")):
+                files.append(os.path.join(s_dir, filename))
+    return files
 
-                try:
-                    result = converter.convert(input_path)
-                    md_output = result.document.export_to_markdown()
+def parse_documents(progress_callback=None):
+    converter = DocumentConverter()
+    input_dirs = ["C:/qa-offline/data/raw_reports", "C:/qa-offline/data/sop_docs"]
+    output_dir = "C:/qa-offline/data/markdown_out"
+    os.makedirs(output_dir, exist_ok=True)
 
-                    output_path = os.path.join(output_dir, f"{os.path.splitext(filename)[0]}.md")
-                    with open(output_path, "w", encoding="utf-8") as f:
-                        f.write(md_output)
-                    print(f"Đã lưu: {output_path}")
-                except Exception as e:
-                    print(f"Lỗi khi xử lý {filename}: {e}")
+    files_to_process = get_files_to_process(input_dirs)
+    total_files = len(files_to_process)
+
+    for i, input_path in enumerate(files_to_process):
+        filename = os.path.basename(input_path)
+        print(f"Đang xử lý: {filename}...")
+        if progress_callback:
+            progress_callback(i + 1, total_files, f"Đang xử lý: {filename}")
+
+        try:
+            result = converter.convert(input_path)
+            md_output = result.document.export_to_markdown()
+            output_path = os.path.join(output_dir, f"{os.path.splitext(filename)[0]}.md")
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(md_output)
+            print(f"Đã lưu: {output_path}")
+        except Exception as e:
+            print(f"Lỗi khi xử lý {filename}: {e}")
 
 if __name__ == "__main__":
     parse_documents()
