@@ -8,7 +8,9 @@ sys.stdout.reconfigure(encoding='utf-8')
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from utils import get_db_connection
 
-DB_PATH = os.environ.get("QA_DB_PATH", "data/qa_defects.duckdb")
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+DB_PATH = os.environ.get("QA_DB_PATH", os.path.join(BASE_DIR, "data", "qa_defects.duckdb"))
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "bge-m3:567m")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3:4b-q4_K_M")
@@ -39,7 +41,7 @@ def index_docs(progress_callback=None):
     conn = get_db_connection(DB_PATH)
     init_sop_table(conn)
 
-    docs_dir = "data/sop_docs"
+    docs_dir = os.path.join(BASE_DIR, "data", "sop_docs")
     chunk_id = 0
 
     # Xóa cũ để re-index cho sạch

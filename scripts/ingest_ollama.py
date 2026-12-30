@@ -3,11 +3,13 @@ import json
 import requests
 from utils import compute_can_kiem_tra, get_db_connection
 
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
 OLLAMA_MODEL = "qwen3:4b-q4_K_M"
-INPUT_MD = "C:/qa-offline/data/markdown_out"
-INPUT_JSON = "C:/qa-offline/data/extracted_json/latest_batch.json"
-DB_PATH = "C:/qa-offline/data/qa_defects.duckdb"
+INPUT_MD = os.path.join(BASE_DIR, "data", "markdown_out")
+INPUT_JSON = os.path.join(BASE_DIR, "data", "extracted_json", "latest_batch.json")
+DB_PATH = os.path.join(BASE_DIR, "data", "qa_defects.duckdb")
 
 def generate_json_from_markdown(content: str) -> dict:
     structure_example = '{"records": [{"ngay": "DATE", "ca": "SÁNG/TỐI", "chuyen": "...", "ma_lo": "...", "ma_loi": "ERRxx", "ten_loi": "...", "so_luong_loi": SỐ, "tong_kiem_tra": SỐ, "nghi_ngo_nguyen_nhan": "...", "nguon_ghi_chu": "...", "can_kiem_tra": ĐÚNG/SAI}]}'

@@ -12,6 +12,8 @@ if sys.stdout.encoding != 'utf-8':
     import io
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 def get_files_to_process(input_dirs):
     files = []
     for s_dir in input_dirs:
@@ -24,8 +26,8 @@ def get_files_to_process(input_dirs):
 
 def parse_documents(progress_callback=None):
     converter = DocumentConverter()
-    input_dirs = ["C:/qa-offline/data/raw_reports", "C:/qa-offline/data/sop_docs"]
-    output_dir = "C:/qa-offline/data/markdown_out"
+    input_dirs = [os.path.join(BASE_DIR, "data", "raw_reports"), os.path.join(BASE_DIR, "data", "sop_docs")]
+    output_dir = os.path.join(BASE_DIR, "data", "markdown_out")
     os.makedirs(output_dir, exist_ok=True)
 
     files_to_process = get_files_to_process(input_dirs)
