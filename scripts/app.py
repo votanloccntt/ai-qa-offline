@@ -10,7 +10,55 @@ import requests
 import streamlit as st
 from utils import format_duration
 
+sys.stdout.reconfigure(encoding='utf-8')
+
 st.set_page_config(layout="wide")
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.path.join(BASE_DIR, "data", "qa_defects.duckdb")
+RAW_REPORTS_DIR = os.path.join(BASE_DIR, "data", "raw_reports")
+SOP_DOCS_DIR = os.path.join(BASE_DIR, "data", "sop_docs")
+MARKDOWN_OUT_DIR = os.path.join(BASE_DIR, "data", "markdown_out")
+EXTRACTED_JSON_PATH = os.path.join(BASE_DIR, "data", "extracted_json", "latest_batch.json")
+OLLAMA_URL = "http://127.0.0.1:11434/api"
+LLM_MODEL = "qwen3:4b-q4_K_M"
+EMBED_MODEL = "bge-m3:567m"
+OLLAMA_TIMEOUT = 300
+
+def get_db_connection():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    return duckdb.connect(DB_PATH)
+
+def init_db_tables():
+    conn = get_db_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS defect_records (
+            ngay DATE,
+            ca VARCHAR,
+            chuyen VARCHAR,
+            ma_lo VARCHAR,
+            ma_loi VARCHAR,
+            ten_loi VARCHAR,
+            so_luong_loi INTEGER,
+            tong_kiem_tra INTEGER,
+            nghi_ngo_nguyen_nhan VARCHAR,
+            nguon_ghi_chu VARCHAR,
+            can_kiem_tra BOOLEAN
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sop_chunks (
+            chunk_id INTEGER PRIMARY KEY,
+            source_file VARCHAR,
+            section_title VARCHAR,
+            content TEXT,
+            embedding DOUBLE[]
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+init_db_tables()
 
 # Khởi tạo session state để duy trì trạng thái qua các bước điều hướng
 if "uploaded_reports" not in st.session_state:
@@ -29,7 +77,7 @@ if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
 
 # Sidebar Navigation
-st.sidebar.title("📍 Hướng dẫn quy trình")
+st.sidebar.title("Hướng dẫn quy trình")
 step = st.sidebar.radio(
     "Chọn bước thực hiện:",
     ["1. Tải lên & Xử lý (Setup)", "2. Phân tích & Báo cáo (Analysis)"],
@@ -90,54 +138,6 @@ for role, msg in st.session_state.chat_messages[-10:]:
         st.sidebar.markdown(f"**Bạn:** {msg}")
     else:
         st.sidebar.markdown(f"**AI:** {msg}")
-
-# Đường dẫn dự án
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB_PATH = os.path.join(BASE_DIR, "data", "qa_defects.duckdb")
-RAW_REPORTS_DIR = os.path.join(BASE_DIR, "data", "raw_reports")
-SOP_DOCS_DIR = os.path.join(BASE_DIR, "data", "sop_docs")
-MARKDOWN_OUT_DIR = os.path.join(BASE_DIR, "data", "markdown_out")
-EXTRACTED_JSON_PATH = os.path.join(BASE_DIR, "data", "extracted_json", "latest_batch.json")
-OLLAMA_URL = "http://127.0.0.1:11434/api"
-LLM_MODEL = "qwen3:4b-q4_K_M"
-EMBED_MODEL = "bge-m3:567m"
-OLLAMA_TIMEOUT = 300  # Timeout in seconds for Ollama API requests
-
-def get_db_connection():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    return duckdb.connect(DB_PATH)
-
-def init_db_tables():
-    conn = get_db_connection()
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS defect_records (
-            ngay DATE,
-            ca VARCHAR,
-            chuyen VARCHAR,
-            ma_lo VARCHAR,
-            ma_loi VARCHAR,
-            ten_loi VARCHAR,
-            so_luong_loi INTEGER,
-            tong_kiem_tra INTEGER,
-            nghi_ngo_nguyen_nhan VARCHAR,
-            nguon_ghi_chu VARCHAR,
-            can_kiem_tra BOOLEAN
-        )
-    """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS sop_chunks (
-            chunk_id INTEGER PRIMARY KEY,
-            source_file VARCHAR,
-            section_title VARCHAR,
-            content TEXT,
-            embedding DOUBLE[]
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-init_db_tables()
-
 
 # ==========================================
 # STEP 1: TẢI LÊN & TIẾN TRÌNH XỬ LÝ
