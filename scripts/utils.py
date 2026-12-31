@@ -68,6 +68,9 @@ def compute_can_kiem_tra(record: dict) -> bool:
     return False
 
 def get_db_connection(db_path: str):
+    db_dir = os.path.dirname(os.path.abspath(db_path))
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
     conn = duckdb.connect(db_path)
     conn.execute(f"CREATE TABLE IF NOT EXISTS defect_records ({SCHEMA})")
     return conn
