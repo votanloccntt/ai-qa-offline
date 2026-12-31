@@ -16,7 +16,7 @@ DB_PATH = os.environ.get("QA_DB_PATH", os.path.join(BASE_DIR, "data", "qa_defect
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "bge-m3:567m")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3:4b-q4_K_M")
-OLLAMA_TIMEOUT = 120
+OLLAMA_TIMEOUT = 300
 
 def init_sop_table(conn):
     conn.execute("""
