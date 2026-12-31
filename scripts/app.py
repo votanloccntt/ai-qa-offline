@@ -269,36 +269,53 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
 elif step == "3. Trợ lý AI (QA/SOP)":
     st.header("💬 Trợ lý AI Hỏi Đáp Dữ Liệu & Quy Trình SOP")
 
-    # Chọn chế độ truy vấn dạng pills gọn gàng ngay trên khung chat
-    chat_mode_option = st.pills(
-        "Chế độ truy vấn",
-        ["📖 Trích dẫn Quy trình SOP / 8D (RAG)", "📊 Thống kê số liệu lỗi (SQL)"],
-        default="📖 Trích dẫn Quy trình SOP / 8D (RAG)",
-        label_visibility="collapsed"
-    )
-    chat_type = "Chế độ 1" if "SOP" in chat_mode_option else "Chế độ 2"
+    # Custom CSS to adjust padding and gap for bottom container
+    st.markdown("""
+        <style>
+            div[data-testid="stBottomBlockContainer"] {
+                padding-top: 2px !important;
+                padding-bottom: 32px !important;
+            }
+            div[data-testid="stBottom"] div[data-testid="stVerticalBlock"] {
+                gap: 2px !important;
+            }
+            div[data-testid="stBottom"] [data-testid="stElementContainer"] {
+                margin: 0px !important;
+                padding: 0px !important;
+            }
+        </style>
+    """, unsafe_allow_html=True)
 
-    # Hiển thị lịch sử chat chuẩn Streamlit Chat UI
-    for message in st.session_state.chat_messages:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
-            if "sources" in message and message["sources"]:
+    # Hiển thị lịch sử chat
+    for msg in st.session_state.chat_messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if "sql" in msg and msg["sql"]:
+                st.info(f"**SQL Generated:** `{msg['sql']}`")
+            if "df" in msg and msg["df"] is not None:
+                st.dataframe(msg["df"], use_container_width=True)
+            if "sources" in msg and msg["sources"]:
                 with st.expander("Trích dẫn nguồn SOP tham khảo"):
-                    for r in message["sources"]:
+                    for r in msg["sources"]:
                         st.markdown(f"**Nguồn:** `{r[1]}` | **Mục:** `{r[2]}` | **Độ khớp:** `{round(r[3]*100, 1)}%`")
                         st.text(r[0])
-            if "sql" in message and message["sql"]:
-                st.info(f"**SQL Generated:** `{message['sql']}`")
-                if "df" in message and message["df"] is not None:
-                    st.dataframe(message["df"], use_container_width=True)
 
-    # Khung nhập liệu câu hỏi bằng st.chat_input
-    user_query = st.chat_input("Nhập câu hỏi của bạn (Ví dụ: Quy trình xử lý lỗi xước bề mặt như thế nào?)...")
+    with st.bottom:
+        # Chọn chế độ truy vấn dạng pills gọn gàng ngay trên khung chat
+        chat_mode_option = st.pills(
+            "Chế độ truy vấn",
+            ["📖 Trích dẫn Quy trình SOP / 8D (RAG)", "📊 Thống kê số liệu lỗi (SQL)"],
+            default="📖 Trích dẫn Quy trình SOP / 8D (RAG)",
+            label_visibility="collapsed",
+            key="chat_mode_pills"
+        )
+        chat_type = "Chế độ 1" if "SOP" in chat_mode_option else "Chế độ 2"
+
+        # Khung nhập liệu câu hỏi bằng st.chat_input
+        user_query = st.chat_input("Nhập câu hỏi của bạn (Ví dụ: Quy trình xử lý lỗi xước bề mặt như thế nào?)...")
     if user_query:
         # Thêm câu hỏi người dùng vào chat
         st.session_state.chat_messages.append({"role": "user", "content": user_query})
-        with st.chat_message("user"):
-            st.markdown(user_query)
 
         if "Chế độ 1" in chat_type:
             with st.chat_message("assistant"):
