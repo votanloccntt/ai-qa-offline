@@ -56,7 +56,7 @@ def init_db_tables():
 
 init_db_tables()
 
-# Khởi tạo session state để duy trì trạng thái qua các bước điều hướng
+# Khởi tạo session state
 if "uploaded_reports" not in st.session_state:
     st.session_state.uploaded_reports = []
 if "uploaded_sops" not in st.session_state:
@@ -76,64 +76,9 @@ if "chat_messages" not in st.session_state:
 st.sidebar.title("Hướng dẫn quy trình")
 step = st.sidebar.radio(
     "Chọn bước thực hiện:",
-    ["1. Tải lên & Xử lý (Setup)", "2. Phân tích & Báo cáo (Analysis)"],
+    ["1. Tải lên & Xử lý (Setup)", "2. Phân tích & Báo cáo (Analysis)", "3. Trợ lý AI (QA/SOP)"],
     index=0
 )
-
-# Floating Chat Widget (bottom-right)
-st.sidebar.markdown("---")
-st.sidebar.markdown("### 💬 Hỗ trợ AI")
-
-# Chat input - always visible in sidebar
-with st.sidebar.form(key="chat_form", clear_on_submit=True):
-    chat_input = st.text_input("Hỏi câu hỏi...", key="chat_input", placeholder="Nhập câu hỏi về SOP hoặc dữ liệu...")
-    chat_submit = st.form_submit_button("Gửi")
-
-if chat_submit and chat_input:
-    st.session_state.chat_messages.append(("User", chat_input))
-
-    # RAG-style search in SOP chunks
-    try:
-        conn = get_db_connection(DB_PATH)
-        res_embed = requests.post(f"{OLLAMA_URL}/embeddings", json={
-            "model": EMBED_MODEL,
-            "prompt": chat_input
-        }, timeout=OLLAMA_TIMEOUT).json()
-        q_vector = res_embed.get("embedding")
-
-        if q_vector:
-            search_res = conn.execute("""
-                SELECT content, source_file, section_title, list_cosine_similarity(embedding, ?::DOUBLE[]) as score
-                FROM sop_chunks
-                ORDER BY score DESC
-                LIMIT 3
-            """, [q_vector]).fetchall()
-
-            if search_res and search_res[0][3] >= 0.25:
-                context = "\n---\n".join([r[0] for r in search_res])
-                prompt = f"""Bạn là trợ lý QA/QC offline. Dựa vào tài liệu SOP sau đây:
-{context}
-
-Trả lời câu hỏi: {chat_input}
-Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt."""
-                response = requests.post(f"{OLLAMA_URL}/generate", json={
-                    "model": LLM_MODEL,
-                    "prompt": prompt,
-                    "stream": False
-                }, timeout=OLLAMA_TIMEOUT).json()
-                st.session_state.chat_messages.append(("AI", response.get("response", "Không có phản hồi")))
-            else:
-                st.session_state.chat_messages.append(("AI", "Không tìm thấy thông tin liên quan trong SOP."))
-            conn.close()
-    except Exception as e:
-        st.session_state.chat_messages.append(("AI", f"Lỗi: {str(e)}"))
-
-# Display chat history
-for role, msg in st.session_state.chat_messages[-10:]:
-    if role == "User":
-        st.sidebar.markdown(f"**Bạn:** {msg}")
-    else:
-        st.sidebar.markdown(f"**AI:** {msg}")
 
 # ==========================================
 # STEP 1: TẢI LÊN & TIẾN TRÌNH XỬ LÝ
@@ -163,7 +108,6 @@ if step == "1. Tải lên & Xử lý (Setup)":
             st.rerun()
 
         if st.session_state.is_processing_reports:
-            # Dùng st.empty() để tạo vùng chứa progress, tránh ghi đè lên UI chính
             progress_container = st.container()
             with progress_container:
                 st.info("🔄 Đang xử lý tài liệu... Vui lòng không refresh trang")
@@ -274,7 +218,6 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
             total_defects = pareto_df["so_luong_loi"].sum()
             pareto_df["ty_le_luy_ke"] = (pareto_df["tong_luy_ke"] / total_defects) * 100
 
-            # Vẽ biểu đồ Pareto bằng Plotly (Cột đại diện số lượng, Đường đại diện tỷ lệ %)
             fig = px.bar(
                 pareto_df,
                 x="ten_loi",
@@ -284,7 +227,6 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
                 title="Biểu đồ Pareto Phân Tích Nguyên Nhân Lỗi"
             )
 
-            # Thêm đường lũy kê %
             fig.add_trace(
                 gg.Scatter(
                     x=pareto_df["ten_loi"],
@@ -314,7 +256,6 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
         st.subheader("📋 Toàn bộ dữ liệu trong DuckDB & Xuất Excel")
         st.dataframe(df_all, use_container_width=True)
 
-        # Tạo file Excel để tải về
         excel_path = os.path.join(BASE_DIR, "data", "qa_defects_export.xlsx")
         df_all.to_excel(excel_path, index=False)
         with open(excel_path, "rb") as f:
@@ -325,3 +266,155 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
 
+elif step == "3. Trợ lý AI (QA/SOP)":
+    st.header("💬 Trợ lý AI Hỏi Đáp Dữ Liệu & Quy Trình SOP")
+
+    chat_type = st.radio(
+        "Chọn chế độ truy vấn:",
+        ["Chế độ 1: Trích dẫn Quy trình SOP / 8D (RAG)", "Chế độ 2: Thống kê số liệu lỗi (SQL)"],
+        horizontal=True
+    )
+
+    # Hiển thị lịch sử chat chuẩn Streamlit Chat UI
+    for message in st.session_state.chat_messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+            if "sources" in message and message["sources"]:
+                with st.expander("Trích dẫn nguồn SOP tham khảo"):
+                    for r in message["sources"]:
+                        st.markdown(f"**Nguồn:** `{r[1]}` | **Mục:** `{r[2]}` | **Độ khớp:** `{round(r[3]*100, 1)}%`")
+                        st.text(r[0])
+            if "sql" in message and message["sql"]:
+                st.info(f"**SQL Generated:** `{message['sql']}`")
+                if "df" in message and message["df"] is not None:
+                    st.dataframe(message["df"], use_container_width=True)
+
+    # Khung nhập liệu câu hỏi bằng st.chat_input
+    user_query = st.chat_input("Nhập câu hỏi của bạn (Ví dụ: Quy trình xử lý lỗi xước bề mặt như thế nào?)...")
+    if user_query:
+        # Thêm câu hỏi người dùng vào chat
+        st.session_state.chat_messages.append({"role": "user", "content": user_query})
+        with st.chat_message("user"):
+            st.markdown(user_query)
+
+        if "Chế độ 1" in chat_type:
+            with st.chat_message("assistant"):
+                with st.spinner("Đang tìm kiếm trong tri thức SOP & trả lời qua Ollama..."):
+                    try:
+                        conn = get_db_connection(DB_PATH)
+                        res_embed = requests.post(f"{OLLAMA_URL}/embeddings", json={
+                            "model": EMBED_MODEL,
+                            "prompt": user_query
+                        }, timeout=OLLAMA_TIMEOUT).json()
+                        q_vector = res_embed.get("embedding")
+
+                        if q_vector:
+                            search_res = conn.execute("""
+                                SELECT content, source_file, section_title, list_cosine_similarity(embedding, ?::DOUBLE[]) as score
+                                FROM sop_chunks
+                                ORDER BY score DESC
+                                LIMIT 3
+                            """, [q_vector]).fetchall()
+
+                            if not search_res or search_res[0][3] < 0.25:
+                                answer = "⚠️ Không tìm thấy quy trình SOP / 8D nào liên quan trong dữ liệu hệ thống."
+                                st.warning(answer)
+                                st.session_state.chat_messages.append({"role": "assistant", "content": answer})
+                            else:
+                                context = "\n---\n".join([r[0] for r in search_res])
+                                prompt = f"""Bạn là trợ lý QA/QC offline. Dựa vào tài liệu SOP sau đây:
+{context}
+
+Trả lời câu hỏi: {user_query}
+Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt. Trích dẫn đúng quy trình. Nếu không có thông tin, hãy trả lời 'Không tìm thấy thông tin trong SOP'."""
+
+                                response = requests.post(f"{OLLAMA_URL}/generate", json={
+                                    "model": LLM_MODEL,
+                                    "prompt": prompt,
+                                    "stream": False
+                                }, timeout=OLLAMA_TIMEOUT).json()
+
+                                answer = response.get("response", "Không có phản hồi")
+                                st.markdown(answer)
+                                with st.expander("Trích dẫn nguồn SOP tham khảo"):
+                                    for r in search_res:
+                                        st.markdown(f"**Nguồn:** `{r[1]}` | **Mục:** `{r[2]}` | **Độ khớp:** `{round(r[3]*100, 1)}%`")
+                                        st.text(r[0])
+                                st.session_state.chat_messages.append({
+                                    "role": "assistant",
+                                    "content": answer,
+                                    "sources": search_res
+                                })
+                        else:
+                            answer = "Lỗi: Không lấy được embedding từ Ollama."
+                            st.error(answer)
+                            st.session_state.chat_messages.append({"role": "assistant", "content": answer})
+                        conn.close()
+                    except Exception as e:
+                        err_msg = f"Lỗi kết nối Ollama: {e}"
+                        st.error(err_msg)
+                        st.session_state.chat_messages.append({"role": "assistant", "content": err_msg})
+        else:
+            with st.chat_message("assistant"):
+                with st.spinner("Đang truy vấn thống kê dữ liệu SQL..."):
+                    try:
+                        conn = get_db_connection(DB_PATH)
+                        prompt_sql = f"""Bạn là chuyên gia DuckDB SQL. Bảng `defect_records` có các cột và kiểu dữ liệu sau:
+- ngay DATE
+- ca VARCHAR (ví dụ: 'Ca 1', 'Ca 2', 'Ca 3')
+- chuyen VARCHAR
+- ma_lo VARCHAR
+- ma_loi VARCHAR
+- ten_loi VARCHAR
+- so_luong_loi INTEGER
+- tong_kiem_tra INTEGER
+- nghi_ngo_nguyen_nhan VARCHAR
+- nguon_ghi_chu VARCHAR
+- can_kiem_tra BOOLEAN
+
+QUY TẮC QUAN TRỌNG: Các cột kiểu VARCHAR (ca, chuyen, ma_lo, ma_loi, ten_loi, ...) PHẢI so sánh với chuỗi có nháy đơn, ví dụ WHERE ca = 'Ca 2' (KHÔNG được viết WHERE ca = 2). Không tự ý ép kiểu.
+Hãy chuyển câu hỏi sau thành 1 câu SQL DuckDB hợp lệ (CHỈ TRẢ VỀ SQL, KHÔNG CÓ GIẢI THÍCH):
+Câu hỏi: {user_query}"""
+
+                        def clean_sql(sql):
+                            sql = sql.strip()
+                            if "```sql" in sql:
+                                sql = sql.split("```sql")[1].split("```")[0].strip()
+                            elif "```" in sql:
+                                sql = sql.split("```")[1].split("```")[0].strip()
+                            return sql
+
+                        generated_sql = clean_sql(requests.post(f"{OLLAMA_URL}/generate", json={
+                            "model": LLM_MODEL,
+                            "prompt": prompt_sql,
+                            "stream": False
+                        }, timeout=OLLAMA_TIMEOUT).json().get("response", ""))
+
+                        def run_sql(sql):
+                            return conn.execute(sql).df()
+
+                        try:
+                            df_res = run_sql(generated_sql)
+                        except Exception as first_err:
+                            retry_prompt = prompt_sql + f"\n\nCâu SQL trước bị lỗi DuckDB: {first_err}\nHãy SỬA LẠI câu SQL cho đúng và chỉ trả về SQL."
+                            generated_sql = clean_sql(requests.post(f"{OLLAMA_URL}/generate", json={
+                                "model": LLM_MODEL,
+                                "prompt": retry_prompt,
+                                "stream": False
+                            }, timeout=OLLAMA_TIMEOUT).json().get("response", ""))
+                            df_res = run_sql(generated_sql)
+
+                        st.info(f"**SQL Generated:** `{generated_sql}`")
+                        st.dataframe(df_res, use_container_width=True)
+                        conn.close()
+
+                        st.session_state.chat_messages.append({
+                            "role": "assistant",
+                            "content": "Kết quả truy vấn SQL:",
+                            "sql": generated_sql,
+                            "df": df_res
+                        })
+                    except Exception as e:
+                        err_msg = f"Không thể thực thi truy vấn SQL: {e}"
+                        st.error(err_msg)
+                        st.session_state.chat_messages.append({"role": "assistant", "content": err_msg})
