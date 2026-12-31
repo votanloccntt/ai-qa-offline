@@ -12,8 +12,6 @@ from utils import format_duration
 
 # Cấu hình trang Streamlit
 st.set_page_config(
-    page_title="Hệ thống Báo cáo Lỗi Offline (QA/QC)",
-    page_icon="🛡️",
     layout="wide"
 )
 
@@ -86,8 +84,6 @@ def init_db_tables():
 
 init_db_tables()
 
-st.title("🛡️ Hệ thống Báo cáo Lỗi Offline")
-st.caption("Windows • 100% Python Local • Ollama 127.0.0.1:11434")
 
 # ==========================================
 # STEP 1: TẢI LÊN & TIẾN TRÌNH XỬ LÝ
