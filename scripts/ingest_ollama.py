@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import time
+import re
 import threading
 import requests
 from datetime import datetime
@@ -46,6 +47,11 @@ Nội dung: {content}""",
         if match:
             return json.loads(match.group(1))
         raise
+
+def normalize_date(ngay: str) -> str:
+    clean = re.sub(r'\s+', '-', ngay.strip())
+    match = re.match(r'(\d{4})-(\d{2})-(\d{2})', clean)
+    return f"{match.group(1)}-{match.group(2)}-{match.group(3)}" if match else "2026-01-01"
 
 def _process_single_file(filename: str) -> dict:
     """Process một file markdown đơn lẻ - dùng cho parallel processing."""
@@ -119,6 +125,8 @@ def process_and_ingest(progress_callback: Optional[Callable] = None, use_paralle
         ngay = rec.get("ngay")
         if not ngay or not isinstance(ngay, str) or len(ngay.strip()) < 8:
             ngay = "2026-01-01"
+        else:
+            ngay = normalize_date(ngay)
         conn.execute("""
             INSERT INTO defect_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
