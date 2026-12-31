@@ -269,11 +269,14 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
 elif step == "3. Trợ lý AI (QA/SOP)":
     st.header("💬 Trợ lý AI Hỏi Đáp Dữ Liệu & Quy Trình SOP")
 
-    chat_type = st.radio(
-        "Chọn chế độ truy vấn:",
-        ["Chế độ 1: Trích dẫn Quy trình SOP / 8D (RAG)", "Chế độ 2: Thống kê số liệu lỗi (SQL)"],
-        horizontal=True
+    # Chọn chế độ truy vấn dạng pills gọn gàng ngay trên khung chat
+    chat_mode_option = st.pills(
+        "Chế độ truy vấn",
+        ["📖 Trích dẫn Quy trình SOP / 8D (RAG)", "📊 Thống kê số liệu lỗi (SQL)"],
+        default="📖 Trích dẫn Quy trình SOP / 8D (RAG)",
+        label_visibility="collapsed"
     )
+    chat_type = "Chế độ 1" if "SOP" in chat_mode_option else "Chế độ 2"
 
     # Hiển thị lịch sử chat chuẩn Streamlit Chat UI
     for message in st.session_state.chat_messages:
