@@ -8,7 +8,7 @@ import requests
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, Callable
-from utils import compute_can_kiem_tra, get_db_connection, format_duration
+from utils import compute_can_kiem_tra, get_db_connection, format_duration, normalize_date
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,16 +42,10 @@ Nội dung: {content}""",
     try:
         return json.loads(raw_text)
     except json.JSONDecodeError:
-        import re
         match = re.search(r'(\{[\s\S]*\})', raw_text)
         if match:
             return json.loads(match.group(1))
         raise
-
-def normalize_date(ngay: str) -> str:
-    clean = re.sub(r'\s+', '-', ngay.strip())
-    match = re.match(r'(\d{4})-(\d{2})-(\d{2})', clean)
-    return f"{match.group(1)}-{match.group(2)}-{match.group(3)}" if match else "2026-01-01"
 
 def _process_single_file(filename: str) -> dict:
     """Process một file markdown đơn lẻ - dùng cho parallel processing."""
@@ -126,7 +120,11 @@ def process_and_ingest(progress_callback: Optional[Callable] = None, use_paralle
         if not ngay or not isinstance(ngay, str) or len(ngay.strip()) < 8:
             ngay = "2026-01-01"
         else:
-            ngay = normalize_date(ngay)
+            try:
+                ngay = normalize_date(ngay)
+            except ValueError as e:
+                print(f"Warning: {e}, defaulting to 2026-01-01")
+                ngay = "2026-01-01"
         conn.execute("""
             INSERT INTO defect_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (

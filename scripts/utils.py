@@ -1,6 +1,8 @@
 import duckdb
 import os
+import re
 import time
+from datetime import datetime
 
 SCHEMA = """
     ngay DATE,
@@ -69,3 +71,13 @@ def get_db_connection(db_path: str):
     conn = duckdb.connect(db_path)
     conn.execute(f"CREATE TABLE IF NOT EXISTS defect_records ({SCHEMA})")
     return conn
+
+def normalize_date(ngay: str) -> str:
+    if not ngay:
+        raise ValueError("Date is empty or None")
+    clean = re.sub(r'\s*-\s*', '-', str(ngay).strip())
+    try:
+        dt = datetime.strptime(clean, '%Y-%m-%d')
+        return dt.strftime('%Y-%m-%d')
+    except ValueError:
+        raise ValueError(f"Cannot normalize date: {ngay!r}")
