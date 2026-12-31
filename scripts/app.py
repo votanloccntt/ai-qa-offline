@@ -10,10 +10,7 @@ import requests
 import streamlit as st
 from utils import format_duration
 
-# Cấu hình trang Streamlit
-st.set_page_config(
-    layout="wide"
-)
+st.set_page_config(layout="wide")
 
 # Khởi tạo session state để duy trì trạng thái qua các bước điều hướng
 if "uploaded_reports" not in st.session_state:
@@ -33,9 +30,68 @@ if "is_processing_sops" not in st.session_state:
 st.sidebar.title("📍 Hướng dẫn quy trình")
 step = st.sidebar.radio(
     "Chọn bước thực hiện:",
-    ["1. Tải lên & Xử lý (Setup)", "2. Phân tích & Báo cáo (Analysis)", "3. Trợ lý AI (QA/SOP)"],
+    ["1. Tải lên & Xử lý (Setup)", "2. Phân tích & Báo cáo (Analysis)"],
     index=0
 )
+
+# Floating Chat Widget (bottom-right)
+st.sidebar.markdown("---")
+st.sidebar.markdown("### 💬 Hỗ trợ AI")
+
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = []
+
+# Chat input - always visible in sidebar
+with st.sidebar.form(key="chat_form", clear_on_submit=True):
+    chat_input = st.text_input("Hỏi câu hỏi...", key="chat_input", placeholder="Nhập câu hỏi về SOP hoặc dữ liệu...")
+    chat_submit = st.form_submit_button("Gửi")
+
+if chat_submit and chat_input:
+    st.session_state.chat_messages.append(("User", chat_input))
+
+    # RAG-style search in SOP chunks
+    try:
+        conn = get_db_connection()
+        import requests as req
+        res_embed = req.post(f"{OLLAMA_URL}/embeddings", json={
+            "model": EMBED_MODEL,
+            "prompt": chat_input
+        }, timeout=OLLAMA_TIMEOUT).json()
+        q_vector = res_embed.get("embedding")
+
+        if q_vector:
+            search_res = conn.execute("""
+                SELECT content, source_file, section_title, list_cosine_similarity(embedding, ?::DOUBLE[]) as score
+                FROM sop_chunks
+                ORDER BY score DESC
+                LIMIT 3
+            """, [q_vector]).fetchall()
+
+            if search_res and search_res[0][3] >= 0.25:
+                context = "\n---\n".join([r[0] for r in search_res])
+                prompt = f"""Bạn là trợ lý QA/QC offline. Dựa vào tài liệu SOP sau đây:
+{context}
+
+Trả lời câu hỏi: {chat_input}
+Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt."""
+                response = req.post(f"{OLLAMA_URL}/generate", json={
+                    "model": LLM_MODEL,
+                    "prompt": prompt,
+                    "stream": False
+                }, timeout=OLLAMA_TIMEOUT).json()
+                st.session_state.chat_messages.append(("AI", response.get("response", "Không có phản hồi")))
+            else:
+                st.session_state.chat_messages.append(("AI", "Không tìm thấy thông tin liên quan trong SOP."))
+            conn.close()
+    except Exception as e:
+        st.session_state.chat_messages.append(("AI", f"Lỗi: {str(e)}"))
+
+# Display chat history
+for role, msg in st.session_state.chat_messages[-10:]:
+    if role == "User":
+        st.sidebar.markdown(f"**Bạn:** {msg}")
+    else:
+        st.sidebar.markdown(f"**AI:** {msg}")
 
 # Đường dẫn dự án
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -276,85 +332,3 @@ elif step == "2. Phân tích & Báo cáo (Analysis)":
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
 
-elif step == "3. Trợ lý AI (QA/SOP)":
-    st.header("💬 Trợ lý AI Hỏi Đáp Dữ Liệu & Quy Trình SOP")
-
-    chat_type = st.radio(
-        "Chọn chế độ truy vấn:",
-        ["Chế độ 1: Trích dẫn Quy trình SOP / 8D (RAG)", "Chế độ 2: Thống kê số liệu lỗi (SQL)"],
-        horizontal=True
-    )
-
-    user_query = st.text_input("Nhập câu hỏi của bạn:", placeholder="Ví dụ: Quy trình xử lý lỗi xước bề mặt như thế nào?")
-
-    if user_query and st.button("Gửi câu hỏi"):
-        if "Chế độ 1" in chat_type:
-            with st.spinner("Đang tìm kiếm trong tri thức SOP & trả lời qua Qwen3..."):
-                try:
-                    conn = get_db_connection()
-                    res_embed = requests.post(f"{OLLAMA_URL}/embeddings", json={
-                        "model": EMBED_MODEL,
-                        "prompt": user_query
-                    }, timeout=OLLAMA_TIMEOUT).json()
-                    q_vector = res_embed.get("embedding")
-
-                    if q_vector:
-                        search_res = conn.execute("""
-                            SELECT content, source_file, section_title, list_cosine_similarity(embedding, ?::DOUBLE[]) as score
-                            FROM sop_chunks
-                            ORDER BY score DESC
-                            LIMIT 3
-                        """, [q_vector]).fetchall()
-
-                        if not search_res or search_res[0][3] < 0.25:
-                            st.warning("⚠️ Không tìm thấy quy trình SOP / 8D nào liên quan trong dữ liệu hệ thống.")
-                        else:
-                            context = "\n---\n".join([r[0] for r in search_res])
-                            prompt = f"""Bạn là trợ lý QA/QC offline. Dựa vào tài liệu SOP sau đây:
-{context}
-
-Trả lời câu hỏi: {user_query}
-Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt. Trích dẫn đúng quy trình. Nếu không có thông tin, hãy trả lời 'Không tìm thấy thông tin trong SOP'."""
-
-                            response = requests.post(f"{OLLAMA_URL}/generate", json={
-                                "model": LLM_MODEL,
-                                "prompt": prompt,
-                                "stream": False
-                            }, timeout=OLLAMA_TIMEOUT).json()
-
-                            st.success("### 🤖 Trả lời từ Trợ lý SOP AI:")
-                            st.write(response.get("response"))
-
-                            with st.expander("Trích dẫn nguồn SOP tham khảo"):
-                                for r in search_res:
-                                    st.markdown(f"**Nguồn:** `{r[1]}` | **Mục:** `{r[2]}` | **Độ khớp:** `{round(r[3]*100, 1)}%`")
-                                    st.text(r[0])
-                    conn.close()
-                except Exception as e:
-                    st.error(f"Lỗi kết nối Ollama: {e}")
-        else:
-            with st.spinner("Đang truy vấn thống kê dữ liệu SQL..."):
-                try:
-                    conn = get_db_connection()
-                    prompt_sql = f"""Bạn là chuyên gia DuckDB SQL. Bảng `defect_records` có các cột: ngay, ca, chuyen, ma_lo, ma_loi, ten_loi, so_luong_loi, tong_kiem_tra, nghi_ngo_nguyên_nhan, nguon_ghi_chu, can_kiem_tra.
-Hãy chuyển câu hỏi sau thành 1 câu SQL DuckDB hợp lệ (CHỈ TRẢ VỀ SQL, KHÔNG CÓ GIẢI THÍCH):
-Câu hỏi: {user_query}"""
-
-                    res_sql = requests.post(f"{OLLAMA_URL}/generate", json={
-                        "model": LLM_MODEL,
-                        "prompt": prompt_sql,
-                        "stream": False
-                    }, timeout=OLLAMA_TIMEOUT).json()
-
-                    generated_sql = res_sql.get("response", "").strip()
-                    if "```sql" in generated_sql:
-                        generated_sql = generated_sql.split("```sql")[1].split("```")[0].strip()
-                    elif "```" in generated_sql:
-                        generated_sql = generated_sql.split("```")[1].split("```")[0].strip()
-
-                    st.info(f"**SQL Generated:** `{generated_sql}`")
-                    df_res = conn.execute(generated_sql).df()
-                    st.dataframe(df_res, use_container_width=True)
-                    conn.close()
-                except Exception as e:
-                    st.error(f"Không thể thực thi truy vấn SQL: {e}")
