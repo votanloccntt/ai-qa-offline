@@ -8,7 +8,7 @@ import plotly.express as px
 import plotly.graph_objects as gg
 import requests
 import streamlit as st
-from utils import format_duration
+from utils import format_duration, get_db_connection
 
 sys.stdout.reconfigure(encoding='utf-8')
 
@@ -25,12 +25,8 @@ LLM_MODEL = "qwen3:4b-q4_K_M"
 EMBED_MODEL = "bge-m3:567m"
 OLLAMA_TIMEOUT = 300
 
-def get_db_connection():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    return duckdb.connect(DB_PATH)
-
 def init_db_tables():
-    conn = get_db_connection()
+    conn = get_db_connection(DB_PATH)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS defect_records (
             ngay DATE,
@@ -98,7 +94,7 @@ if chat_submit and chat_input:
 
     # RAG-style search in SOP chunks
     try:
-        conn = get_db_connection()
+        conn = get_db_connection(DB_PATH)
         res_embed = requests.post(f"{OLLAMA_URL}/embeddings", json={
             "model": EMBED_MODEL,
             "prompt": chat_input
@@ -186,7 +182,6 @@ if step == "1. Tải lên & Xử lý (Setup)":
                 parse_docs.parse_documents(progress_callback=update_progress)
 
                 overall_progress.progress(0.5)
-                ingest_start = time.time()
                 import ingest_ollama
                 ingest_ollama.process_and_ingest(progress_callback=update_progress)
 
@@ -248,7 +243,7 @@ if step == "1. Tải lên & Xử lý (Setup)":
 elif step == "2. Phân tích & Báo cáo (Analysis)":
     st.header("📊 Phân tích Pareto & Bảng Rà Soát Đỏ")
 
-    conn = get_db_connection()
+    conn = get_db_connection(DB_PATH)
     df_all = conn.execute("SELECT * FROM defect_records").df()
     conn.close()
 
