@@ -25,6 +25,8 @@ if "is_processing_reports" not in st.session_state:
     st.session_state.is_processing_reports = False
 if "is_processing_sops" not in st.session_state:
     st.session_state.is_processing_sops = False
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = []
 
 # Sidebar Navigation
 st.sidebar.title("📍 Hướng dẫn quy trình")
@@ -38,9 +40,6 @@ step = st.sidebar.radio(
 st.sidebar.markdown("---")
 st.sidebar.markdown("### 💬 Hỗ trợ AI")
 
-if "chat_messages" not in st.session_state:
-    st.session_state.chat_messages = []
-
 # Chat input - always visible in sidebar
 with st.sidebar.form(key="chat_form", clear_on_submit=True):
     chat_input = st.text_input("Hỏi câu hỏi...", key="chat_input", placeholder="Nhập câu hỏi về SOP hoặc dữ liệu...")
@@ -52,8 +51,7 @@ if chat_submit and chat_input:
     # RAG-style search in SOP chunks
     try:
         conn = get_db_connection()
-        import requests as req
-        res_embed = req.post(f"{OLLAMA_URL}/embeddings", json={
+        res_embed = requests.post(f"{OLLAMA_URL}/embeddings", json={
             "model": EMBED_MODEL,
             "prompt": chat_input
         }, timeout=OLLAMA_TIMEOUT).json()
@@ -74,7 +72,7 @@ if chat_submit and chat_input:
 
 Trả lời câu hỏi: {chat_input}
 Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt."""
-                response = req.post(f"{OLLAMA_URL}/generate", json={
+                response = requests.post(f"{OLLAMA_URL}/generate", json={
                     "model": LLM_MODEL,
                     "prompt": prompt,
                     "stream": False
