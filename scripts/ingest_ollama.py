@@ -4,7 +4,6 @@ import json
 import time
 import re
 import threading
-import requests
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, Callable
@@ -12,52 +11,89 @@ from utils import compute_can_kiem_tra, get_db_connection, format_duration, norm
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
-OLLAMA_MODEL = "qwen3:4b-q4_K_M"
-OLLAMA_TIMEOUT = 300
-MAX_TOKENS = 1500
-MAX_WORKERS = 4
+MAX_WORKERS = 8 # Tăng số workers để tận dụng CPU
 INPUT_MD = os.path.join(BASE_DIR, "data", "markdown_out")
 INPUT_JSON = os.path.join(BASE_DIR, "data", "extracted_json", "latest_batch.json")
 DB_PATH = os.path.join(BASE_DIR, "data", "qa_defects.duckdb")
 
-def generate_json_from_markdown(content: str) -> dict:
-    structure_example = '{"records": [{"ngay": "DATE", "ca": "SÁNG/TỐI", "chuyen": "...", "ma_lo": "...", "ma_loi": "ERRxx", "ten_loi": "...", "so_luong_loi": SỐ, "tong_kiem_tra": SỐ, "nghi_ngo_nguyen_nhan": "...", "nguon_ghi_chu": "...", "can_kiem_tra": ĐÚNG/SAI}]}'
-    payload = {
-        "model": OLLAMA_MODEL,
-        "prompt": f"""Hãy chuyển đổi nội dung markdown sau thành JSON hợp lệ với cấu trúc sau:
-{structure_example}
- KHÔNG TÍNH TOÁN, KHÔNG LÀM PARETO, CHỈ TRẢ VỀ JSON THUẦN (chỉ bắt đầu bằng {{ và kết thúc bằng }}).
-Nội dung: {content}""",
-        "format": "json",
-        "stream": False,
-        "temperature": 0,
-        "max_tokens": MAX_TOKENS
-    }
-    response = requests.post(OLLAMA_URL, json=payload, timeout=OLLAMA_TIMEOUT)
-    response.raise_for_status()
-    result = response.json()
-    raw_text = result["response"].strip()
+CORRECTION_MAP = {
+    "sàn xut": "sản xuất",
+    "Ngày lp": "Ngày lập",
+    "Chuyèn": "Chuyển",
+    "sàn phm": "sản phẩm",
+    "Dao ct": "Dao cắt",
+    "H đuòng hàn": "Hở đường hàn",
+    "Nhit hàn tháp": "Nhiệt hàn thấp",
+    "Lch kích thuóc": "Lệch kích thước",
+    "Nhǎn nhãn bao bi": "Nhăn nhãn bao bì",
+    "Con lăn ép lch": "Con lăn ép lệch",
+    "Tô trưng sn xut": "Tổ trưởng sản xuất",
+    "xác nhn": "xác nhận",
+    "Cr chn lồng": "Cơ chân lồng",
+    "NgÃy lp": "Ngày lập",
+    "XÆ°á»›c bá» máº·t vá»": "Xước bề mặt vỏ",
+    "BÃ ng táº£i dÃ­nh bá»¥i": "Băng tải dính bụi",
+    "Lá»‡ch mÃ u in": "Lệch màu in",
+    "Má»±c in sáº¯p háº¿t": "Mực in sắp hết",
+    "Bavia mÃ©p nhá»±a": "Bavia mép nhựa",
+    "KhuÃ´n Ã©p bá»‹ rÆ¡": "Khuôn ép bị rơ",
+    "Lá»‰ng náº¯p Ä‘áº­y": "Lỏng nắp đậy",
+    "Lá»±c siáº¿t chÆ°a Ä‘á»§": "Lực siết chưa đủ",
+    "Xuốc bè mt vỏ": "Xước bề mặt vỏ",
+    "Mc in sp ht": "Mực in sắp hết",
+    "Khuôn ép bi ro": "Khuôn ép bị rơ",
+    "Lc sit chura np": "Lực siết chưa đủ",
+    "Xuóc bè mt vò": "Xước bề mặt vỏ",
+    "Băng tài dính bui": "Băng tải dính bụi",
+    "Lch màu in": "Lệch màu in",
+    "Lch": "Lệch",
+    "nha": "nhựa",
+    "np": "nước"
+}
 
-    try:
-        return json.loads(raw_text)
-    except json.JSONDecodeError:
-        match = re.search(r'(\{[\s\S]*\})', raw_text)
-        if match:
-            return json.loads(match.group(1))
-        raise
+# Compile regex một lần duy nhất để tối ưu tốc độ
+CORRECTION_PATTERN = re.compile("|".join(re.escape(k) for k in CORRECTION_MAP.keys()))
+
+def correct_text(text: str) -> str:
+    """Apply OCR corrections to Vietnamese text."""
+    return CORRECTION_PATTERN.sub(lambda m: CORRECTION_MAP[m.group(0)], text)
+
+def parse_markdown_table(file_path: str) -> dict:
+    records = []
+    # Đọc file theo dòng thay vì đọc toàn bộ
+    with open(file_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith('|') and 'ngay' not in line.lower() and '---' not in line:
+                parts = [correct_text(p.strip()) for p in line.split('|')]
+                if len(parts) < 10:
+                    continue
+                try:
+                    records.append({
+                        "ngay": parts[1],
+                        "ca": parts[2],
+                        "chuyen": parts[3],
+                        "ma_lo": parts[4],
+                        "ma_loi": parts[5],
+                        "ten_loi": parts[6],
+                        "so_luong_loi": int(parts[7].replace(',', '')) if parts[7].replace(',', '').isdigit() else 0,
+                        "tong_kiem_tra": int(parts[8].replace(',', '')) if parts[8].replace(',', '').isdigit() else 0,
+                        "nghi_ngo_nguyen_nhan": parts[9],
+                        "nguon_ghi_chu": "",
+                        "can_kiem_tra": False
+                    })
+                except (ValueError, IndexError):
+                    continue
+    return {"records": records}
 
 def _process_single_file(filename: str) -> dict:
     """Process một file markdown đơn lẻ - dùng cho parallel processing."""
     file_start = time.time()
+    file_path = os.path.join(INPUT_MD, filename)
     print(f"\n[{datetime.now().strftime('%H:%M:%S')}] Đang xử lý: {filename}")
 
-    with open(os.path.join(INPUT_MD, filename), "r", encoding="utf-8") as f:
-        md_content = f.read()
-
     try:
-        print(f"  → Gửi yêu cầu đến Ollama ({OLLAMA_TIMEOUT}s timeout)...")
-        result = generate_json_from_markdown(md_content)
+        # Truyền đường dẫn file vào hàm parse
+        result = parse_markdown_table(file_path)
         for rec in result.get("records", []):
             rec["can_kiem_tra"] = compute_can_kiem_tra(rec)
         records = result.get("records", [])
@@ -138,4 +174,6 @@ def process_and_ingest(progress_callback: Optional[Callable] = None, use_paralle
     print(f"Đã xử lý {len(all_records)} bản ghi, lưu vào {INPUT_JSON}")
 
 if __name__ == "__main__":
+    import io
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     process_and_ingest()
