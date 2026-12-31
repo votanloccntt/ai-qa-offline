@@ -2,17 +2,14 @@ import os
 import sys
 import time
 
+sys.stdout.reconfigure(encoding='utf-8')
+
 # Bắt buộc đặt biến môi trường TRƯỚC KHI import DocumentConverter
 os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 os.environ.pop("DOCLING_ARTIFACTS_PATH", None)
 os.environ.pop("DOCLING_MODEL_PATH", None)
 
 from docling.document_converter import DocumentConverter
-
-# Thiết lập encoding cho stdout để in tiếng Việt
-if sys.stdout.encoding != 'utf-8':
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

@@ -7,6 +7,9 @@ import threading
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, Callable
+
+sys.stdout.reconfigure(encoding='utf-8')
+
 from utils import compute_can_kiem_tra, get_db_connection, format_duration, normalize_date, DEFAULT_DATE
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -174,6 +177,4 @@ def process_and_ingest(progress_callback: Optional[Callable] = None, use_paralle
     print(f"Đã xử lý {len(all_records)} bản ghi, lưu vào {INPUT_JSON}")
 
 if __name__ == "__main__":
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     process_and_ingest()
