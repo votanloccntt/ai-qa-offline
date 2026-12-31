@@ -1,12 +1,14 @@
 import os
 import sys
 import argparse
+import time
+from datetime import datetime
 import requests
 import duckdb
 
 sys.stdout.reconfigure(encoding='utf-8')
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from utils import get_db_connection
+from utils import get_db_connection, format_duration
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -14,6 +16,7 @@ DB_PATH = os.environ.get("QA_DB_PATH", os.path.join(BASE_DIR, "data", "qa_defect
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "bge-m3:567m")
 LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3:4b-q4_K_M")
+OLLAMA_TIMEOUT = 120
 
 def init_sop_table(conn):
     conn.execute("""
@@ -31,13 +34,16 @@ def get_embedding(text):
         res = requests.post(f"{OLLAMA_URL}/embeddings", json={
             "model": EMBED_MODEL,
             "prompt": text
-        }, timeout=120)
+        }, timeout=OLLAMA_TIMEOUT)
         res.raise_for_status()
         return res.json()["embedding"]
     except requests.RequestException as e:
         raise RuntimeError(f"Ollama embedding failed: {e}") from e
 
 def index_docs(progress_callback=None):
+    start_time = time.time()
+    print(f"\n=== Bắt đầu index SOP ===")
+
     conn = get_db_connection(DB_PATH)
     init_sop_table(conn)
 
@@ -51,19 +57,24 @@ def index_docs(progress_callback=None):
     total_files = len(files)
 
     for i, filename in enumerate(files):
+        file_start = time.time()
+        print(f"\n[{datetime.now().strftime('%H:%M:%S')}] Đang xử lý: {filename}")
+
         path = os.path.join(docs_dir, filename)
         with open(path, "r", encoding="utf-8") as f:
             content = f.read()
 
         # Chunking đơn giản theo tiêu đề (Markdown)
         sections = content.split("\n#")
+        chunk_count = 0
+
         for sec in sections:
             if not sec.strip(): continue
 
             title = sec.split("\n")[0].strip("# ")
             body = sec.strip()
 
-            print(f"Indexing {filename} -> {title}...")
+            print(f"  → Tính toán embedding cho: {title[:50]}...")
             vector = get_embedding(body)
 
             conn.execute(
@@ -71,14 +82,20 @@ def index_docs(progress_callback=None):
                 (chunk_id, filename, title, body, vector)
             )
             chunk_id += 1
+            chunk_count += 1
+
+        file_time = time.time() - file_start
+        print(f"  ✓ Hoàn thành: {chunk_count} chunks [{format_duration(file_time)}]")
 
         if progress_callback:
             progress_callback(i + 1, total_files, f"Đang xử lý SOP: {filename}")
 
-    count = conn.execute("SELECT COUNT(*) FROM sop_chunks").fetchone()[0]
     conn.commit()
+    count = conn.execute("SELECT COUNT(*) FROM sop_chunks").fetchone()[0]
     conn.close()
-    print(f"Hoàn thành! Đã nạp {count} chunks vào DuckDB.")
+
+    total_time = time.time() - start_time
+    print(f"\n=== Hoàn thành! {count} chunks, thời gian: {format_duration(total_time)} ===")
 
 def ask_question(question):
     conn = get_db_connection(DB_PATH)
@@ -113,7 +130,7 @@ Trả lời ngắn gọn, chính xác bằng tiếng Việt. Nếu không có tr
             "model": LLM_MODEL,
             "prompt": prompt,
             "stream": False
-        }, timeout=120)
+        }, timeout=OLLAMA_TIMEOUT)
         response.raise_for_status()
         print("\n[Trả lời]:", response.json()["response"])
     except requests.RequestException as e:

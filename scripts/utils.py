@@ -1,4 +1,6 @@
 import duckdb
+import os
+import time
 
 SCHEMA = """
     ngay DATE,
@@ -13,6 +15,13 @@ SCHEMA = """
     nguon_ghi_chu VARCHAR,
     can_kiem_tra BOOLEAN
 """
+
+def format_duration(seconds):
+    if seconds < 60:
+        return f"{int(seconds)}s"
+    mins = int(seconds // 60)
+    secs = int(seconds % 60)
+    return f"{mins}m{secs}s"
 
 def normalize_record_keys(record: dict) -> dict:
     key_mapping = {

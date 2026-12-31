@@ -1,18 +1,42 @@
 import os
 import sys
 import json
+import time
 import duckdb
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as gg
 import requests
 import streamlit as st
+from utils import format_duration
 
 # Cấu hình trang Streamlit
 st.set_page_config(
     page_title="Hệ thống Báo cáo Lỗi Offline (QA/QC)",
     page_icon="🛡️",
     layout="wide"
+)
+
+# Khởi tạo session state để duy trì trạng thái qua các bước điều hướng
+if "uploaded_reports" not in st.session_state:
+    st.session_state.uploaded_reports = []
+if "uploaded_sops" not in st.session_state:
+    st.session_state.uploaded_sops = []
+if "reports_processed" not in st.session_state:
+    st.session_state.reports_processed = False
+if "sops_indexed" not in st.session_state:
+    st.session_state.sops_indexed = False
+if "is_processing_reports" not in st.session_state:
+    st.session_state.is_processing_reports = False
+if "is_processing_sops" not in st.session_state:
+    st.session_state.is_processing_sops = False
+
+# Sidebar Navigation
+st.sidebar.title("📍 Hướng dẫn quy trình")
+step = st.sidebar.radio(
+    "Chọn bước thực hiện:",
+    ["1. Tải lên & Xử lý (Setup)", "2. Phân tích & Báo cáo (Analysis)", "3. Trợ lý AI (QA/SOP)"],
+    index=0
 )
 
 # Đường dẫn dự án
@@ -25,6 +49,7 @@ EXTRACTED_JSON_PATH = os.path.join(BASE_DIR, "data", "extracted_json", "latest_b
 OLLAMA_URL = "http://127.0.0.1:11434/api"
 LLM_MODEL = "qwen3:4b-q4_K_M"
 EMBED_MODEL = "bge-m3:567m"
+OLLAMA_TIMEOUT = 300  # Timeout in seconds for Ollama API requests
 
 def get_db_connection():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -61,24 +86,19 @@ def init_db_tables():
 
 init_db_tables()
 
-st.title("🛡️ Hệ thống Báo cáo Lỗi Offline (QA/QC Assistant)")
-st.caption("Windows • 100% Python Local • Không Docker • Không Evidence • Ollama 127.0.0.1:11434")
-
-tab1, tab2, tab3 = st.tabs([
-    "📤 1. Tải lên & Tiến trình",
-    "📊 2. Pareto & Cảnh báo",
-    "💬 3. Hỏi đáp AI & SOP"
-])
+st.title("🛡️ Hệ thống Báo cáo Lỗi Offline")
+st.caption("Windows • 100% Python Local • Ollama 127.0.0.1:11434")
 
 # ==========================================
-# TAB 1: TẢI LÊN & TIẾN TRÌNH XỬ LÝ
+# STEP 1: TẢI LÊN & TIẾN TRÌNH XỬ LÝ
 # ==========================================
-with tab1:
-    st.header("Upload File & Theo Dõi Tiến Trình")
+if step == "1. Tải lên & Xử lý (Setup)":
+    st.header("Bước 1: Tải lên dữ liệu")
+    st.info("Bắt đầu bằng cách tải lên các biên bản lỗi hoặc tài liệu SOP để hệ thống xử lý.")
     col1, col2 = st.columns(2)
 
     with col1:
-        st.subheader("Biên bản lỗi cuối ca")
+        st.subheader("📤 Biên bản lỗi (Reports)")
         st.caption("(.jpg, .png, .tif, PDF scan, .docx, .xlsx)")
         uploaded_reports = st.file_uploader(
             "Chọn file biên bản lỗi",
@@ -86,44 +106,51 @@ with tab1:
             accept_multiple_files=True,
             key="reports_uploader"
         )
-        if uploaded_reports and st.button("Lưu biên bản & Xử lý (Parse & Ingest)"):
+        if uploaded_reports and st.button("Lưu & Xử lý biên bản"):
             os.makedirs(RAW_REPORTS_DIR, exist_ok=True)
-            saved_count = 0
             for file in uploaded_reports:
                 save_path = os.path.join(RAW_REPORTS_DIR, file.name)
                 with open(save_path, "wb") as f:
                     f.write(file.getbuffer())
-                saved_count += 1
-            st.success(f"Đã lưu {saved_count} file vào `data/raw_reports/`")
+            st.session_state.uploaded_reports = uploaded_reports
+            st.session_state.is_processing_reports = True
+            st.rerun()
 
-            # Progress tracking for processing
-            progress_bar = st.progress(0)
-            status_text = st.empty()
-            status_bar = st.empty()
+        if st.session_state.is_processing_reports:
+            # Dùng st.empty() để tạo vùng chứa progress, tránh ghi đè lên UI chính
+            progress_container = st.container()
+            with progress_container:
+                st.info("🔄 Đang xử lý tài liệu... Vui lòng không refresh trang")
+                st.markdown("---")
+                overall_progress = st.progress(0)
+                status_text = st.empty()
+                time_display = st.empty()
 
-            def update_progress(current, total, message):
-                progress_bar.progress(min(current / max(total, 1), 1.0))
-                status_text.text(message)
+                start_time = time.time()
 
-            os.makedirs(RAW_REPORTS_DIR, exist_ok=True)
-            status_text.text("📂 Đang lưu file biên bản...")
+                def update_progress(current, total, message):
+                    overall_progress.progress(min(current / max(total, 1), 1.0))
+                    status_text.text(f"{message}")
 
-            import parse_docs
-            parse_docs.parse_documents(progress_callback=update_progress)
+                import parse_docs
+                parse_docs.parse_documents(progress_callback=update_progress)
 
-            # Recreate progress for ingest step
-            progress_bar.progress(0.5)
-            status_text.text("🤖 Đang gọi ingest_ollama.py để chuẩn hóa JSON và nạp vào DuckDB...")
-            import ingest_ollama
-            ingest_ollama.process_and_ingest(progress_callback=update_progress)
+                overall_progress.progress(0.5)
+                ingest_start = time.time()
+                import ingest_ollama
+                ingest_ollama.process_and_ingest(progress_callback=update_progress)
 
-            progress_bar.progress(1.0)
-            status_text.text("🎉 Xử lý trích xuất & Nạp vào DuckDB thành công!")
-            status_bar.empty()
-            st.success("🎉 Hoàn tất toàn bộ quy trình xử lý biên bản lỗi!")
+                total_time = time.time() - start_time
+                overall_progress.progress(1.0)
+                status_text.text("🎉 Hoàn tất xử lý biên bản lỗi!")
+                time_display.markdown(f"**Tổng thời gian xử lý:** `{format_duration(total_time)}`")
+
+            st.session_state.reports_processed = True
+            st.session_state.is_processing_reports = False
+            st.rerun()
 
     with col2:
-        st.subheader("Tài liệu SOP / 8D")
+        st.subheader("📖 Tài liệu quy trình (SOP)")
         st.caption("(.pdf, .docx, .xlsx)")
         uploaded_sops = st.file_uploader(
             "Chọn file quy trình / SOP / 8D",
@@ -131,62 +158,44 @@ with tab1:
             accept_multiple_files=True,
             key="sops_uploader"
         )
-        if uploaded_sops and st.button("Lưu SOP & Đánh chỉ mục Vector (Index RAG)"):
+        if uploaded_sops and st.button("Lưu & Đánh chỉ mục SOP"):
             os.makedirs(SOP_DOCS_DIR, exist_ok=True)
-            saved_count = 0
             for file in uploaded_sops:
                 save_path = os.path.join(SOP_DOCS_DIR, file.name)
                 with open(save_path, "wb") as f:
                     f.write(file.getbuffer())
-                saved_count += 1
-            st.success(f"Đã lưu {saved_count} file vào `data/sop_docs/`")
+            st.session_state.uploaded_sops = uploaded_sops
+            st.session_state.is_processing_sops = True
+            st.rerun()
 
-            # Progress tracking for SOP processing
-            progress_bar = st.progress(0)
-            status_text = st.empty()
+        if st.session_state.is_processing_sops:
+            progress_container = st.container()
+            with progress_container:
+                st.info("🔄 Đang đánh chỉ mục tài liệu SOP... Vui lòng không refresh trang")
+                st.markdown("---")
+                overall_progress = st.progress(0)
+                status_text = st.empty()
+                time_display = st.empty()
 
-            def update_progress_sop(current, total, message):
-                progress_bar.progress(min(current / max(total, 1), 1.0))
-                status_text.text(message)
+                start_time = time.time()
 
-            os.makedirs(SOP_DOCS_DIR, exist_ok=True)
-            status_text.text("🔍 Đang xử lý tài liệu SOP...")
+                def update_progress_sop(current, total, message):
+                    overall_progress.progress(min(current / max(total, 1), 1.0))
+                    status_text.text(message)
 
-            import rag_sop
-            rag_sop.index_docs(progress_callback=update_progress_sop)
+                import rag_sop
+                rag_sop.index_docs(progress_callback=update_progress_sop)
 
-            progress_bar.progress(1.0)
-            status_text.text("🎉 Đánh chỉ mục Vector Embedding thành công!")
-            st.success("🎉 Hoàn tất đánh chỉ mục SOP!")
+                total_time = time.time() - start_time
+                overall_progress.progress(1.0)
+                status_text.text("🎉 Hoàn tất đánh chỉ mục SOP!")
+                time_display.markdown(f"**Tổng thời gian xử lý:** `{format_duration(total_time)}`")
 
-    st.markdown("---")
-    st.subheader("Xem kết quả Markdown & Extracted JSON gần nhất")
-    col_md, col_json = st.columns(2)
+            st.session_state.sops_indexed = True
+            st.session_state.is_processing_sops = False
+            st.rerun()
 
-    with col_md:
-        st.markdown("**File Markdown xuất ra (`data/markdown_out/`)**")
-        if os.path.exists(MARKDOWN_OUT_DIR):
-            md_files = [f for f in os.listdir(MARKDOWN_OUT_DIR) if f.endswith(".md")]
-            if md_files:
-                selected_md = st.selectbox("Chọn file Markdown xem trước", md_files)
-                if selected_md:
-                    with open(os.path.join(MARKDOWN_OUT_DIR, selected_md), "r", encoding="utf-8") as f:
-                        st.code(f.read(), language="markdown")
-            else:
-                st.info("Chưa có file markdown nào.")
-
-    with col_json:
-        st.markdown("**File JSON đã chuẩn hóa (`data/extracted_json/latest_batch.json`)**")
-        if os.path.exists(EXTRACTED_JSON_PATH):
-            with open(EXTRACTED_JSON_PATH, "r", encoding="utf-8") as f:
-                st.json(json.load(f))
-        else:
-            st.info("Chưa có dữ liệu JSON đã trích xuất.")
-
-# ==========================================
-# TAB 2: PARETO & CẢNH BÁO
-# ==========================================
-with tab2:
+elif step == "2. Phân tích & Báo cáo (Analysis)":
     st.header("📊 Phân tích Pareto & Bảng Rà Soát Đỏ")
 
     conn = get_db_connection()
@@ -194,21 +203,21 @@ with tab2:
     conn.close()
 
     if df_all.empty:
-        st.warning("Cơ sở dữ liệu DuckDB hiện chưa có bản ghi nào. Vui lòng tải file và chạy xử lý ở Tab 1.")
+        st.warning("Cơ sở dữ liệu DuckDB hiện chưa có bản ghi nào. Vui lòng tải file và chạy xử lý ở Bước 1.")
     else:
         # 1. Bảng rà soát đỏ (can_kiem_tra = True)
-        st.subheader("🚨 Bảng rà soát đỏ (Cần kiểm tra lại dữ liệu: can_kiem_tra = True)")
+        st.subheader("🚨 Bảng rà soát đỏ (Cần kiểm tra lại dữ liệu)")
         df_review = df_all[df_all["can_kiem_tra"] == True]
         if not df_review.empty:
             st.error(f"Phát hiện {len(df_review)} bản ghi cần rà soát đặc biệt:")
-            st.dataframe(df_review, width='stretch')
+            st.dataframe(df_review, use_container_width=True)
         else:
             st.success("Tất cả bản ghi hợp lệ! Không có bản ghi nào cần rà soát đặc biệt.")
 
         st.markdown("---")
 
         # 2. Biểu đồ Pareto (can_kiem_tra = False)
-        st.subheader("📈 Biểu đồ Pareto Lỗi Sản Xuất (can_kiem_tra = False)")
+        st.subheader("📈 Biểu đồ Pareto Lỗi Sản Xuất")
         df_pareto_base = df_all[df_all["can_kiem_tra"] == False]
 
         if df_pareto_base.empty:
@@ -252,13 +261,13 @@ with tab2:
                 legend=dict(x=0.8, y=1.1)
             )
 
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
         st.markdown("---")
 
         # 3. Thống kê & Xuất Excel
         st.subheader("📋 Toàn bộ dữ liệu trong DuckDB & Xuất Excel")
-        st.dataframe(df_all, width='stretch')
+        st.dataframe(df_all, use_container_width=True)
 
         # Tạo file Excel để tải về
         excel_path = os.path.join(BASE_DIR, "data", "qa_defects_export.xlsx")
@@ -271,10 +280,7 @@ with tab2:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
 
-# ==========================================
-# TAB 3: HỎI ĐÁP AI & SOP (RAG)
-# ==========================================
-with tab3:
+elif step == "3. Trợ lý AI (QA/SOP)":
     st.header("💬 Trợ lý AI Hỏi Đáp Dữ Liệu & Quy Trình SOP")
 
     chat_type = st.radio(
@@ -293,7 +299,7 @@ with tab3:
                     res_embed = requests.post(f"{OLLAMA_URL}/embeddings", json={
                         "model": EMBED_MODEL,
                         "prompt": user_query
-                    }, timeout=60).json()
+                    }, timeout=OLLAMA_TIMEOUT).json()
                     q_vector = res_embed.get("embedding")
 
                     if q_vector:
@@ -318,7 +324,7 @@ Yêu cầu: Trả lời ngắn gọn, chính xác bằng tiếng Việt. Trích 
                                 "model": LLM_MODEL,
                                 "prompt": prompt,
                                 "stream": False
-                            }, timeout=120).json()
+                            }, timeout=OLLAMA_TIMEOUT).json()
 
                             st.success("### 🤖 Trả lời từ Trợ lý SOP AI:")
                             st.write(response.get("response"))
@@ -342,7 +348,7 @@ Câu hỏi: {user_query}"""
                         "model": LLM_MODEL,
                         "prompt": prompt_sql,
                         "stream": False
-                    }, timeout=60).json()
+                    }, timeout=OLLAMA_TIMEOUT).json()
 
                     generated_sql = res_sql.get("response", "").strip()
                     if "```sql" in generated_sql:
@@ -352,7 +358,7 @@ Câu hỏi: {user_query}"""
 
                     st.info(f"**SQL Generated:** `{generated_sql}`")
                     df_res = conn.execute(generated_sql).df()
-                    st.dataframe(df_res, width='stretch')
+                    st.dataframe(df_res, use_container_width=True)
                     conn.close()
                 except Exception as e:
                     st.error(f"Không thể thực thi truy vấn SQL: {e}")

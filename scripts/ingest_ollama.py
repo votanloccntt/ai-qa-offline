@@ -1,12 +1,20 @@
 import os
+import sys
 import json
+import time
 import requests
-from utils import compute_can_kiem_tra, get_db_connection
+from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Optional, Callable
+from utils import compute_can_kiem_tra, get_db_connection, format_duration
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
 OLLAMA_MODEL = "qwen3:4b-q4_K_M"
+OLLAMA_TIMEOUT = 300
+MAX_TOKENS = 1500
+MAX_WORKERS = 4
 INPUT_MD = os.path.join(BASE_DIR, "data", "markdown_out")
 INPUT_JSON = os.path.join(BASE_DIR, "data", "extracted_json", "latest_batch.json")
 DB_PATH = os.path.join(BASE_DIR, "data", "qa_defects.duckdb")
@@ -22,14 +30,13 @@ Nội dung: {content}""",
         "format": "json",
         "stream": False,
         "temperature": 0,
-        "max_tokens": 4000
+        "max_tokens": MAX_TOKENS
     }
-    response = requests.post(OLLAMA_URL, json=payload, timeout=300)
+    response = requests.post(OLLAMA_URL, json=payload, timeout=OLLAMA_TIMEOUT)
     response.raise_for_status()
     result = response.json()
     raw_text = result["response"].strip()
 
-    # Extract JSON string if wrapped in markdown code blocks or extra text
     try:
         return json.loads(raw_text)
     except json.JSONDecodeError:
@@ -39,27 +46,58 @@ Nội dung: {content}""",
             return json.loads(match.group(1))
         raise
 
-def process_and_ingest(progress_callback=None):
+def _process_single_file(filename: str, progress_callback: Optional[Callable] = None) -> dict:
+    """Process một file markdown đơn lẻ - dùng cho parallel processing."""
+    file_start = time.time()
+    print(f"\n[{datetime.now().strftime('%H:%M:%S')}] Đang xử lý: {filename}")
+
+    with open(os.path.join(INPUT_MD, filename), "r", encoding="utf-8") as f:
+        md_content = f.read()
+
+    try:
+        print(f"  → Gửi yêu cầu đến Ollama ({OLLAMA_TIMEOUT}s timeout)...")
+        result = generate_json_from_markdown(md_content)
+        for rec in result.get("records", []):
+            rec["can_kiem_tra"] = compute_can_kiem_tra(rec)
+        records = result.get("records", [])
+
+        file_time = time.time() - file_start
+        print(f"  ✓ Hoàn thành: {len(records)} bản ghi [{format_duration(file_time)}]")
+        return {"success": True, "records": records, "filename": filename, "elapsed": file_time}
+    except Exception as e:
+        print(f"  ✗ Lỗi xử lý file {filename}: {e}")
+        return {"success": False, "error": str(e), "filename": filename}
+
+def process_and_ingest(progress_callback: Optional[Callable] = None, use_parallel: bool = True):
     os.makedirs(os.path.dirname(INPUT_JSON), exist_ok=True)
 
     all_records = []
     files = [f for f in os.listdir(INPUT_MD) if f.endswith(".md")]
     total_files = len(files)
 
-    for i, filename in enumerate(files):
-        with open(os.path.join(INPUT_MD, filename), "r", encoding="utf-8") as f:
-            md_content = f.read()
+    start_time = time.time()
+    print(f"\n=== Bắt đầu ingest {total_files} file {'(song song)' if use_parallel else '(tuần tự)'} ===")
 
-        try:
-            result = generate_json_from_markdown(md_content)
-            for rec in result.get("records", []):
-                rec["can_kiem_tra"] = compute_can_kiem_tra(rec)
-            all_records.extend(result.get("records", []))
-        except Exception as e:
-            print(f"Lỗi xử lý file {filename}: {e}")
+    if use_parallel and total_files > 1:
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+            future_to_file = {executor.submit(_process_single_file, f, progress_callback): f for f in files}
 
-        if progress_callback:
-            progress_callback(i + 1, total_files, f"Đang ingesting: {filename}")
+            for i, future in enumerate(as_completed(future_to_file)):
+                result = future.result()
+                if result["success"]:
+                    all_records.extend(result["records"])
+                    if progress_callback:
+                        progress_callback(i + 1, total_files, f"Đã ingesting: {result['filename']}")
+    else:
+        for i, filename in enumerate(files):
+            result = _process_single_file(filename, progress_callback)
+            if result["success"]:
+                all_records.extend(result["records"])
+            if progress_callback:
+                progress_callback(i + 1, total_files, f"Đang ingesting: {filename}")
+
+    total_time = time.time() - start_time
+    print(f"\n=== Tổng: {len(all_records)} bản ghi, lưu vào {INPUT_JSON} [{format_duration(total_time)}] ===")
 
     output = {"records": all_records}
     with open(INPUT_JSON, "w", encoding="utf-8") as f:
