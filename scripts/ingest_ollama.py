@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import time
+import threading
 import requests
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -46,7 +47,7 @@ Nội dung: {content}""",
             return json.loads(match.group(1))
         raise
 
-def _process_single_file(filename: str, progress_callback: Optional[Callable] = None) -> dict:
+def _process_single_file(filename: str) -> dict:
     """Process một file markdown đơn lẻ - dùng cho parallel processing."""
     file_start = time.time()
     print(f"\n[{datetime.now().strftime('%H:%M:%S')}] Đang xử lý: {filename}")
@@ -75,22 +76,31 @@ def process_and_ingest(progress_callback: Optional[Callable] = None, use_paralle
     files = [f for f in os.listdir(INPUT_MD) if f.endswith(".md")]
     total_files = len(files)
 
+    if total_files == 0:
+        print("=== Không có file markdown nào để xử lý ===")
+        return {"records": []}
+
     start_time = time.time()
-    print(f"\n=== Bắt đầu ingest {total_files} file {'(song song)' if use_parallel else '(tuần tự)'} ===")
+    print(f"\n=== Bắt đầu ingest {total_files} file {'(song song)' if use_parallel else '(tuần tố)'} ===")
 
     if use_parallel and total_files > 1:
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-            future_to_file = {executor.submit(_process_single_file, f, progress_callback): f for f in files}
+        completed = 0
+        lock = threading.Lock()
 
-            for i, future in enumerate(as_completed(future_to_file)):
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+            future_to_file = {executor.submit(_process_single_file, f): f for f in files}
+
+            for future in as_completed(future_to_file):
                 result = future.result()
                 if result["success"]:
                     all_records.extend(result["records"])
-                    if progress_callback:
-                        progress_callback(i + 1, total_files, f"Đã ingesting: {result['filename']}")
+                completed += 1
+                if progress_callback:
+                    with lock:
+                        progress_callback(completed, total_files, f"Đã ingesting: {result['filename']}")
     else:
         for i, filename in enumerate(files):
-            result = _process_single_file(filename, progress_callback)
+            result = _process_single_file(filename)
             if result["success"]:
                 all_records.extend(result["records"])
             if progress_callback:
