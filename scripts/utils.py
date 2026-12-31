@@ -72,10 +72,14 @@ def get_db_connection(db_path: str):
     conn.execute(f"CREATE TABLE IF NOT EXISTS defect_records ({SCHEMA})")
     return conn
 
+DEFAULT_DATE = "1970-01-01"
+
 def normalize_date(ngay: str) -> str:
     if not ngay:
         raise ValueError("Date is empty or None")
-    clean = re.sub(r'\s*-\s*', '-', str(ngay).strip())
+    clean = str(ngay).strip()
+    # Normalize all separators (/, -, space) to hyphens, then remove extra spaces around hyphens
+    clean = re.sub(r'[\s/]+', '-', re.sub(r'\s*-\s*', '-', clean))
     try:
         dt = datetime.strptime(clean, '%Y-%m-%d')
         return dt.strftime('%Y-%m-%d')

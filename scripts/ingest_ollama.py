@@ -8,7 +8,7 @@ import requests
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, Callable
-from utils import compute_can_kiem_tra, get_db_connection, format_duration, normalize_date
+from utils import compute_can_kiem_tra, get_db_connection, format_duration, normalize_date, DEFAULT_DATE
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -118,13 +118,13 @@ def process_and_ingest(progress_callback: Optional[Callable] = None, use_paralle
     for rec in all_records:
         ngay = rec.get("ngay")
         if not ngay or not isinstance(ngay, str) or len(ngay.strip()) < 8:
-            ngay = "2026-01-01"
+            ngay = DEFAULT_DATE
         else:
             try:
                 ngay = normalize_date(ngay)
             except ValueError as e:
-                print(f"Warning: {e}, defaulting to 2026-01-01")
-                ngay = "2026-01-01"
+                print(f"Warning: {e}, defaulting to {DEFAULT_DATE}")
+                ngay = DEFAULT_DATE
         conn.execute("""
             INSERT INTO defect_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
